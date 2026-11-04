@@ -138,7 +138,7 @@
     - name: "topic_cron | read SECCOMP count since boot"
       ansible.builtin.shell: >
         ausearch -m seccomp -ts boot
-        | grep -cE '(comm="crond"|exe="/usr/sbin/crond"|exe="/usr/bin/crond")'
+        | grep -cE '(subj=[^ ]*:(crond_t|system_cronjob_t):|comm="crond"|exe="/usr/s?bin/crond")'
         || true
       args:
         executable: /bin/bash

@@ -53,7 +53,7 @@ A topic article never duplicates a pattern. If the same trap shows up in three t
 - Already have a hardened host and want to apply one more topic: the recipe at `docs/how-to/apply-topic.md` covers manifest preparation, role apply, and verify.
 - A deployment broke the boot: the recovery procedure at `docs/how-to/recover-from-boot-failure.md` covers live-media boot, drop-in rollback, and CIL module backout.
 
-All articles named above exist, as do the four Foundation references, the 26 topic references, and the pattern articles under `docs/explanation/`.
+All articles named above exist, as do the four Foundation references, the 27 topic references, and the pattern articles under `docs/explanation/`.
 
 ## Scope and assumptions
 

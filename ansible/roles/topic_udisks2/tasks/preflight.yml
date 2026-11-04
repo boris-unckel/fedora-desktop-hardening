@@ -79,7 +79,8 @@
       Stock SELinux policy is missing the
       (allow init_t {{ topic_udisks2_expected_selinux_domain }}
                  (process2 (nnp_transition))) rule.
-      The 99-nnp.conf drop-in would prevent boot on this host.
+      The 99-nnp.conf drop-in would run udisksd in init_t instead of
+      {{ topic_udisks2_expected_selinux_domain }} on this host.
       This class of host falls under the nnp-selinux-transition-trap
       pattern; deploy the policy extension before applying this role.
   when: nnp_check.stdout | trim == ""

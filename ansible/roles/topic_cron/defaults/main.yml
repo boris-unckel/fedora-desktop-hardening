@@ -65,3 +65,5 @@ topic_cron_expected_scf_anchor_tokens:
   - "~@privileged"
   - setresuid
   - setgroups
+  - fchown
+  - setpriority

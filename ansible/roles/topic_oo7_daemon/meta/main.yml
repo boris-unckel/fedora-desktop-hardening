@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+galaxy_info:
+  role_name: topic_oo7_daemon
+  description: "Secret Service user unit oo7-daemon under a confined (staff_u) operator, two layers: a system-wide user-unit drop-in switches off the seven sandbox directives that need a mount namespace inside the user manager, and a local file context (gkeyringd_exec_t) plus the one-rule CIL module oo7_gkeyringd_nnp move the daemon into staff_gkeyringd_t; no system unit, no service restart."
+  license: "MIT"
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Fedora
+      versions:
+        - "44"
+        - "45"
+
+dependencies:
+  - role: foundation_umask
+  - role: foundation_sudo_roles
+  - role: foundation_selinux_cil_bootstrap
+  - role: foundation_audit_logging_baseline

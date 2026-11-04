@@ -77,5 +77,5 @@ Edge cases the mitigation does not cover:
 
 ## See also
 
-- [NNP and SELinux transition trap](./nnp-selinux-transition-trap.md) — The sister boot-failure class. Both surface only on next boot, not on `systemctl restart`, and both pass `systemd-analyze verify` in the abstract; an operator who validates a drop-in by restart alone catches neither class.
+- [NNP and SELinux transition trap](./nnp-selinux-transition-trap.md) — A sister class. Both pass `systemd-analyze verify` in the abstract, and in both a running service proves nothing; unlike this race, the NNP-transition trap is visible after a `systemctl restart` through the process domain and the audit log.
 - [UMASK and daemon readability](./umask-and-daemon-readability.md) — Another silent boundary trap where a daemon starts but does not function as intended; the trap shape is different but the diagnostic posture (per-property reads, journal correlation, and a reboot-rather-than-restart validation step) is similar.

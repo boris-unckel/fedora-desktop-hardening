@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Role: topic_oo7_daemon
+# Pattern: Preflight -> Probe -> Modify (two layers) -> Verify
+# Idempotent: yes (re-applying does not change state on a host already in
+# the end-state; see README.md "Idempotence notes").
+#
+# Modify ordering invariant:
+#   Layer 1 — user-unit drop-in:
+#     1. Drop-in directory under /etc/systemd/user/ with explicit 0755
+#        root:root (operator UMASK 0027 reflex).
+#     2. Drop-in file with explicit 0644 root:root.
+#     3. Context drift check of directory and file against matchpathcon;
+#        drift notifies the same handler chain as a content change.
+#   Layer 2 — dedicated SELinux domain:
+#     4. CIL source to /root/ with explicit 0644 root:root.
+#     5. semodule -X 400 -i, creates-guarded against the priority-400
+#        module slot. The rule is loaded before the executable is
+#        relabelled, so the label never meets a policy without it.
+#     6. Post-load sesearch asserts the nnp_transition rule is present.
+#     7. Local file-context entry for the executable (regular files only).
+#     8. Label drift check of the executable against the expected type
+#        constant and matchpathcon; drift notifies the relabel handler.
+#   Handlers: restorecon -F -v -R on the drop-in directory, restorecon -F -v
+#   on the executable, non-fatal daemon-reload of the operator's user
+#   manager, activation note (a fresh login is required).
+#
+# No system unit, no system daemon-reload, no service restart, no NNP
+# pre-test for init_t (user unit, post-login).
+
+- name: "topic_oo7_daemon | preflight"
+  ansible.builtin.import_tasks: preflight.yml
+  tags:
+    - topic_oo7_daemon
+    - preflight
+
+- name: "topic_oo7_daemon | probe (read-only)"
+  ansible.builtin.script: "files/probe.sh"
+  changed_when: false
+  failed_when: false
+  register: probe_result
+  when: topic_oo7_daemon_applicable | bool
+  tags:
+    - topic_oo7_daemon
+    - probe
+
+- name: "topic_oo7_daemon | apply configuration"
+  when: topic_oo7_daemon_applicable | bool
+  block:
+
+    # ---------------------------------------------------------------
+    # Layer 1: user-unit drop-in.
+    # ---------------------------------------------------------------
+    - name: "topic_oo7_daemon | drop-in directory present"
+      ansible.builtin.file:
+        path: "{{ topic_oo7_daemon_dropin_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+      notify:
+        - "topic_oo7_daemon dropin changed"
+
+    - name: "topic_oo7_daemon | install drop-in"
+      ansible.builtin.copy:
+        src: "{{ topic_oo7_daemon_dropin_name }}"
+        dest: "{{ topic_oo7_daemon_dropin_dir }}/{{ topic_oo7_daemon_dropin_name }}"
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+      notify:
+        - "topic_oo7_daemon dropin changed"
+
+    - name: "topic_oo7_daemon | detect drop-in context drift against matchpathcon"
+      ansible.builtin.shell: |
+        set -euo pipefail
+        dir={{ topic_oo7_daemon_dropin_dir | quote }}
+        file="${dir}/"{{ topic_oo7_daemon_dropin_name | quote }}
+        # Paths can be absent in --check mode on a fresh host.
+        if [[ -d "${dir}" ]] \
+          && [[ "$(stat -c '%C' "${dir}")" != "$(matchpathcon -n -m dir "${dir}")" ]]; then
+          printf '%s\n' "${dir}"
+        fi
+        if [[ -f "${file}" ]] \
+          && [[ "$(stat -c '%C' "${file}")" != "$(matchpathcon -n -m file "${file}")" ]]; then
+          printf '%s\n' "${file}"
+        fi
+      args:
+        executable: /bin/bash
+      register: topic_oo7_daemon_context_drift
+      changed_when: (topic_oo7_daemon_context_drift.stdout | trim | length) > 0
+      check_mode: false
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+      notify:
+        - "topic_oo7_daemon dropin changed"
+
+    # ---------------------------------------------------------------
+    # Layer 2: dedicated SELinux domain.
+    # ---------------------------------------------------------------
+    - name: "topic_oo7_daemon | install CIL source"
+      ansible.builtin.copy:
+        src: "{{ topic_oo7_daemon_cil_module_name }}.cil"
+        dest: "{{ topic_oo7_daemon_cil_source_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+
+    - name: "topic_oo7_daemon | install CIL module at priority {{ topic_oo7_daemon_cil_priority }}"
+      ansible.builtin.command:
+        argv:
+          - semodule
+          - "-X"
+          - "{{ topic_oo7_daemon_cil_priority | string }}"
+          - "-i"
+          - "{{ topic_oo7_daemon_cil_source_path }}"
+        creates: "/var/lib/selinux/targeted/active/modules/{{ topic_oo7_daemon_cil_priority }}/{{ topic_oo7_daemon_cil_module_name }}/cil"
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+      notify:
+        - "topic_oo7_daemon domain changed"
+
+    - name: "topic_oo7_daemon | post-load sesearch for the nnp_transition rule"
+      ansible.builtin.command:
+        argv:
+          - sesearch
+          - "-A"
+          - "-s"
+          - "{{ topic_oo7_daemon_login_domain }}"
+          - "-t"
+          - "{{ topic_oo7_daemon_target_domain }}"
+          - "-c"
+          - "process2"
+          - "-p"
+          - "nnp_transition"
+      register: topic_oo7_daemon_post_rule
+      changed_when: false
+      check_mode: false
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+
+    - name: "topic_oo7_daemon | assert the nnp_transition rule is loaded"
+      ansible.builtin.assert:
+        that:
+          - "'nnp_transition' in topic_oo7_daemon_post_rule.stdout"
+        fail_msg: |
+          oo7-daemon: post-load sesearch did not confirm
+          allow {{ topic_oo7_daemon_login_domain }} {{ topic_oo7_daemon_target_domain }}
+          process2 nnp_transition in the loaded policy. Investigate the
+          module slot under
+          /var/lib/selinux/targeted/active/modules/{{ topic_oo7_daemon_cil_priority }}/{{ topic_oo7_daemon_cil_module_name }}/.
+      when: not ansible_check_mode
+
+    - name: "topic_oo7_daemon | executable file-context entry present (regular files only)"
+      community.general.sefcontext:
+        target: "{{ topic_oo7_daemon_binary_path }}"
+        setype: "{{ topic_oo7_daemon_exec_setype }}"
+        ftype: "{{ topic_oo7_daemon_fcontext_ftype }}"
+        state: present
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+      notify:
+        - "topic_oo7_daemon exec label changed"
+        - "topic_oo7_daemon domain changed"
+
+    # Compared against the expected type as a constant and against
+    # matchpathcon. Comparing against the table alone would pass whenever
+    # both the table and the label are wrong together.
+    - name: "topic_oo7_daemon | detect executable label drift"
+      ansible.builtin.shell: |
+        set -euo pipefail
+        bin={{ topic_oo7_daemon_binary_path | quote }}
+        want_type={{ topic_oo7_daemon_exec_setype | quote }}
+        actual="$(stat -c '%C' "${bin}")"
+        expected="$(matchpathcon -n -m file "${bin}")"
+        if [[ "${actual}" != *":${want_type}:"* || "${actual}" != "${expected}" ]]; then
+          printf '%s\n' "${actual}"
+        fi
+      args:
+        executable: /bin/bash
+      register: topic_oo7_daemon_label_drift
+      changed_when: (topic_oo7_daemon_label_drift.stdout | trim | length) > 0
+      check_mode: false
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+      notify:
+        - "topic_oo7_daemon exec label changed"
+        - "topic_oo7_daemon domain changed"
+
+  rescue:
+
+    - name: "topic_oo7_daemon | apply failed; do not auto-rollback"
+      ansible.builtin.fail:
+        msg: |
+          topic_oo7_daemon apply step failed. Auto-rollback is not
+          performed; removal is operator-driven and documented in the
+          topic Reference. Layer 2: `semodule -X {{ topic_oo7_daemon_cil_priority }} -r {{ topic_oo7_daemon_cil_module_name }}`,
+          delete the local file-context entry for {{ topic_oo7_daemon_binary_path }},
+          `restorecon -F -v {{ topic_oo7_daemon_binary_path }}`, then a fresh
+          login. Layer 1: `rm -r {{ topic_oo7_daemon_dropin_dir }}`, then
+          `systemctl --user daemon-reload` in the operator's session.
+          Boot-failure risk is structurally zero: both layers concern a user
+          unit started after login.
+
+  tags:
+    - topic_oo7_daemon
+    - apply
+
+- name: "topic_oo7_daemon | flush handlers before verify"
+  ansible.builtin.meta: flush_handlers
+  tags:
+    - topic_oo7_daemon
+    - apply
+
+- name: "topic_oo7_daemon | verify (Soll/Ist)"
+  ansible.builtin.script: "files/verify.sh"
+  changed_when: false
+  register: verify_result
+  failed_when: verify_result.rc != 0
+  when: topic_oo7_daemon_applicable | bool
+  tags:
+    - topic_oo7_daemon
+    - verify

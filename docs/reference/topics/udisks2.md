@@ -98,9 +98,9 @@ Expected output shape on a stock host:
 allow init_t devicekit_disk_t:process2 { nnp_transition };
 ```
 
-A non-empty output with at least one allow rule of this shape confirms that the NNP layer is safe to deploy. If the rule is absent — a class of host that is not the configuration this topic targets but is mentioned for completeness — the symptom on the next boot is that `udisksd` fails the NNP transition under PID 1 and the unit fails to activate. Hosts where the pre-test fails fall into the Pattern [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md).
+A non-empty output with at least one allow rule of this shape confirms that the NNP layer is safe to deploy. If the rule is absent — a class of host that is not the configuration this topic targets but is mentioned for completeness — the symptom after the next service start is that `udisksd` runs in `init_t` instead of `devicekit_disk_t`. Hosts where the pre-test fails fall into the Pattern [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md).
 
-This topic ships no SELinux CIL module. Stock targeted policy is sufficient. A future drift in the stock policy that removes the `init_t → devicekit_disk_t : process2 nnp_transition` allow surfaces as a boot-failure post-NNP-deploy; the recovery path is the rollback sequence below and the Recovery how-to.
+This topic ships no SELinux CIL module. Stock targeted policy is sufficient. A future drift in the stock policy that removes the `init_t → devicekit_disk_t : process2 nnp_transition` allow runs `udisksd` in `init_t` instead of `devicekit_disk_t` after the next service start, which the live-domain assertion reports; the recovery path is the rollback sequence below and the Recovery how-to.
 
 ### `99-process-restrict.conf`
 

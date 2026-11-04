@@ -43,6 +43,10 @@ of 2026-08-01, extended by that run:
   pre-hardening figure yet.
 - **Not yet run:** the session tier (the four session topics plus the Wayland-session
   effectiveness branch of `staff_wayland_memfd`).
+- **Pending, Fedora 45:** the `topic_cron` anacron-path change (component and system
+  tier) and the new `topic_oo7_daemon` (component scenario plus session tier). Both
+  target Fedora 45 behaviour and are not covered by the figures above, which come from
+  Fedora 44 nodes.
 
 Both tiers have now earned their place. The system tier caught a boot-failure-class defect
 the component tier structurally cannot see (plymouthd seccomp-SIGSYS-killed by its hardening
@@ -62,7 +66,7 @@ silently diverged, so the run applied more topics than it checked.
 
 The suite verifies the rest of the tree; it adds nothing to the end-state definition.
 
-- `../ansible/` is the system under test. Four Foundation roles and 26 topic roles apply
+- `../ansible/` is the system under test. Four Foundation roles and 27 topic roles apply
   the hardened end state. Each role ships `files/probe.sh` (a read-only inventory) and
   `files/verify.sh` (computes expected versus observed and exits non-zero on drift); these
   are the executable test cases.

@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Preflight checks for topic_oo7_daemon.
+#
+# Gates:
+#   - OS family (Fedora 44 or later; the topic is effective from Fedora 45).
+#   - Package presence. Absent package (Fedora 44): informational skip,
+#     the role deploys nothing.
+#   - Vendor unit still sets NoNewPrivileges=true. When it does not, an
+#     informational note says the nnp_transition rule is no longer needed;
+#     the role still applies (the rule is then inert).
+#   - Vendor unit still carries the other ten expected sandbox lines. A
+#     changed upstream sandbox fails fast: the drop-in is written against
+#     the known set and the topic needs re-assessment.
+#   - The executable is a regular file (file type read with LC_ALL=C; the
+#     stat output is localized otherwise). Anything else fails fast: the
+#     local file-context entry matches regular files only.
+#   - The target domain exists in the loaded policy. Absent: fail fast.
+#   - Operator mapped to staff_u. Other mappings do not exercise the gaps:
+#     informational note, the artefacts are still applied (harmless).
+# No NNP pre-test for init_t: the topic targets a user unit started after
+# login, so there is no boot-time exposure.
+
+- name: "preflight | OS family check"
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == 'RedHat'
+      - ansible_facts.distribution == 'Fedora'
+      - ansible_facts.distribution_major_version | int >= 44
+    fail_msg: >
+      topic_oo7_daemon targets Fedora 44 or later (effective from Fedora 45).
+      Detected: {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_major_version }}.
+
+- name: "preflight | package presence"
+  ansible.builtin.command:
+    argv:
+      - rpm
+      - "-q"
+      - "{{ topic_oo7_daemon_package }}"
+  register: topic_oo7_daemon_pkg_check
+  changed_when: false
+  failed_when: false
+
+- name: "preflight | compute applicability"
+  ansible.builtin.set_fact:
+    topic_oo7_daemon_applicable: "{{ topic_oo7_daemon_pkg_check.rc == 0 }}"
+
+- name: "preflight | report package-absent informational skip"
+  ansible.builtin.debug:
+    msg: |
+      oo7-daemon: package {{ topic_oo7_daemon_package }} is not installed
+      (expected on Fedora 44). The topic is not applicable; the role
+      deploys nothing.
+  when: not (topic_oo7_daemon_applicable | bool)
+
+- name: "preflight | applicable host checks"
+  when: topic_oo7_daemon_applicable | bool
+  block:
+
+    - name: "preflight | read vendor user unit"
+      ansible.builtin.slurp:
+        src: "{{ topic_oo7_daemon_vendor_unit_path }}"
+      register: topic_oo7_daemon_vendor_unit
+
+    - name: "preflight | compute missing vendor sandbox lines"
+      ansible.builtin.set_fact:
+        topic_oo7_daemon_missing_vendor_lines: >-
+          {{ topic_oo7_daemon_expected_vendor_lines
+             | difference((topic_oo7_daemon_vendor_unit.content | b64decode).splitlines()
+                          | map('trim') | list) }}
+
+    - name: "preflight | report vendor NoNewPrivileges gone (informational)"
+      ansible.builtin.debug:
+        msg: |
+          oo7-daemon: the vendor unit no longer sets
+          {{ topic_oo7_daemon_vendor_nnp_line }}. The nnp_transition rule
+          of module {{ topic_oo7_daemon_cil_module_name }} is then no longer
+          needed for the domain transition.
+      when: topic_oo7_daemon_vendor_nnp_line in topic_oo7_daemon_missing_vendor_lines
+
+    - name: "preflight | vendor sandbox unchanged"
+      ansible.builtin.assert:
+        that:
+          - (topic_oo7_daemon_missing_vendor_lines
+             | reject('equalto', topic_oo7_daemon_vendor_nnp_line)
+             | list | length) == 0
+        fail_msg: |
+          oo7-daemon: the vendor unit {{ topic_oo7_daemon_vendor_unit_path }}
+          no longer carries the expected sandbox lines:
+          {{ topic_oo7_daemon_missing_vendor_lines
+             | reject('equalto', topic_oo7_daemon_vendor_nnp_line)
+             | join(', ') }}.
+          The upstream sandbox changed; re-assess the topic before applying
+          the role again.
+
+    - name: "preflight | executable file type"
+      ansible.builtin.command:
+        argv:
+          - stat
+          - "-c"
+          - "%F"
+          - "{{ topic_oo7_daemon_binary_path }}"
+      environment:
+        LC_ALL: C
+      register: topic_oo7_daemon_binary_kind
+      changed_when: false
+      failed_when: false
+
+    - name: "preflight | executable is a regular file"
+      ansible.builtin.assert:
+        that:
+          - (topic_oo7_daemon_binary_kind.stdout | trim) in ['regular file', 'regular empty file']
+        fail_msg: |
+          oo7-daemon: {{ topic_oo7_daemon_binary_path }} is not a regular
+          file (stat: '{{ topic_oo7_daemon_binary_kind.stdout | default('') | trim }}',
+          rc={{ topic_oo7_daemon_binary_kind.rc }}). The local file-context
+          entry matches regular files only; re-assess the topic.
+
+    - name: "preflight | target domain present in the loaded policy"
+      ansible.builtin.command:
+        argv:
+          - seinfo
+          - "-t"
+          - "{{ topic_oo7_daemon_target_domain }}"
+      register: topic_oo7_daemon_domain_check
+      changed_when: false
+      failed_when: false
+      become: true
+      become_flags: "-r sysadm_r -t sysadm_t"
+
+    - name: "preflight | assert target domain exists"
+      ansible.builtin.assert:
+        that:
+          - topic_oo7_daemon_domain_check.rc == 0
+          - topic_oo7_daemon_target_domain in topic_oo7_daemon_domain_check.stdout
+        fail_msg: |
+          oo7-daemon: type {{ topic_oo7_daemon_target_domain }} is not
+          defined in the loaded policy (seinfo rc={{ topic_oo7_daemon_domain_check.rc }}).
+          The dedicated domain is unavailable; re-assess the topic.
+
+- name: "preflight | operator runtime SELinux mapping"
+  ansible.builtin.command:
+    argv:
+      - id
+      - "-Z"
+  register: topic_oo7_daemon_id_z
+  changed_when: false
+  failed_when: false
+  become: false
+
+- name: "preflight | report non-staff_u informational note"
+  ansible.builtin.debug:
+    msg: |
+      oo7-daemon: the connection login is not mapped to
+      '{{ topic_oo7_daemon_expected_seuser_substring }}'
+      (detected: '{{ topic_oo7_daemon_id_z.stdout | default('') | trim }}').
+      Unconfined logins do not exercise the user-manager sandbox gap, and
+      the dedicated domain covers staff_u only. The artefacts are still
+      applied; they are harmless there, at the cost of the seven
+      switched-off directives.
+  when:
+    - topic_oo7_daemon_applicable | bool
+    - topic_oo7_daemon_expected_seuser_substring
+        not in (topic_oo7_daemon_id_z.stdout | default(''))

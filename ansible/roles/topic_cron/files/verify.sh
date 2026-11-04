@@ -10,6 +10,11 @@
 # AVC-clean, and SECCOMP-clean checks are gated behind a sysadm_t domain
 # check and reported as SKIP from staff_t. The cronjob-spawn domain
 # assertion writes a one-minute test cronjob and removes it at end-of-run.
+# When cronie-anacron is installed, the same test cronjob runs anacron
+# against a private table and spool, so the anacron path is exercised under
+# the inherited filter on every run. The SECCOMP-clean assertion matches
+# every process that inherits the filter, by SELinux subject domain, and
+# requires an hourly run-parts pass since the daemon started.
 #
 # Usage: bash verify.sh
 #
@@ -47,6 +52,15 @@ readonly BINARY_CANONICAL="/usr/bin/crond"
 readonly BINARY_PRE_MERGE="/usr/sbin/crond"
 readonly TEST_CRONJOB_PATH="/etc/cron.d/diataxis-verify-test"
 readonly TEST_CRONJOB_OUT="/run/diataxis-verify-cron.out"
+readonly ANACRON_PACKAGE="cronie-anacron"
+readonly ANACRON_BINARY="/usr/bin/anacron"
+readonly ANACRON_PROBE_DIR="/run/diataxis-verify-anacron"
+readonly ANACRON_PROBE_JOB="diataxis-verify"
+# Every process crond spawns inherits the unit's seccomp filter, so the
+# assertion matches the daemon and the system cronjob domain, not one comm.
+readonly CRON_SECCOMP_PATTERN='(subj=[^ ]*:(crond_t|system_cronjob_t):|comm="crond"|exe="/usr/s?bin/crond")'
+readonly HOURLY_CMD_PATTERN='CMD \(run-parts /etc/cron.hourly\)'
+declare -ri HOURLY_SETTLE_SECONDS=60
 declare -ri EXPECTED_SCF_LENGTH_MIN=200
 # @class / ~@class tokens only survive in the raw merged unit; systemctl
 # show -p SystemCallFilter --value expands them to a concrete syscall list.
@@ -59,6 +73,8 @@ readonly -a EXPECTED_SCF_CLASS_TOKENS=(
 readonly -a EXPECTED_SCF_ANCHOR_TOKENS=(
   setresuid
   setgroups
+  fchown
+  setpriority
 )
 declare -ri CRONJOB_WAIT_SECONDS=90
 
@@ -229,7 +245,7 @@ verify_system_call_filter() {
   # Concrete syscall anchors are present in the resolved (expanded) value.
   local token
   for token in "${EXPECTED_SCF_ANCHOR_TOKENS[@]}"; do
-    if printf '%s' "${raw}" | grep -qF -- "${token}"; then
+    if [[ " ${raw} " == *" ${token} "* ]]; then
       report_ok "scf_anchor_${token}" "present"
     else
       report_fail "scf_anchor_${token}" "missing from resolved filter"
@@ -284,44 +300,66 @@ verify_fcontext() {
 }
 
 cleanup_test_cronjob() {
-  if [[ -f "${TEST_CRONJOB_PATH}" ]]; then
-    rm -f "${TEST_CRONJOB_PATH}" 2>/dev/null || true
-  fi
-  if [[ -f "${TEST_CRONJOB_OUT}" ]]; then
-    rm -f "${TEST_CRONJOB_OUT}" 2>/dev/null || true
+  rm -f "${TEST_CRONJOB_PATH}" "${TEST_CRONJOB_OUT}" 2>/dev/null || true
+  if [[ -d "${ANACRON_PROBE_DIR}" ]]; then
+    rm -rf -- "${ANACRON_PROBE_DIR}" 2>/dev/null || true
   fi
 }
 
-verify_cronjob_spawn_domain() {
-  if ! is_sysadm_t; then
-    report_skip "cronjob_spawn_domain" "needs sysadm_t (write under /etc/cron.d/)"
-    return
+anacron_installed() {
+  rpm -q "${ANACRON_PACKAGE}" >/dev/null 2>&1
+}
+
+# A private table and spool keep the probe away from the operator's job
+# timestamps: the probe neither marks a real job as done nor runs one. The
+# probe job is launched through `nice`, exactly as the package-default
+# anacrontab launches cron.daily, so the run exercises both syscalls the
+# anacron path needs under the inherited filter: fchown on the timestamp
+# file (anacron itself) and setpriority (the job's nice wrapper).
+prepare_anacron_probe() {
+  mkdir -m 0755 "${ANACRON_PROBE_DIR}" "${ANACRON_PROBE_DIR}/spool" \
+    || return 1
+  printf '%s\n' \
+    'SHELL=/bin/sh' \
+    'PATH=/usr/sbin:/usr/bin' \
+    "1 0 ${ANACRON_PROBE_JOB} nice /usr/bin/touch ${ANACRON_PROBE_DIR}/job.out" \
+    >"${ANACRON_PROBE_DIR}/anacrontab"
+}
+
+# One cronjob file carries both probes so they share a single minute
+# boundary. -d keeps anacron in the foreground: without it the parent forks,
+# exits 0, and a SIGSYS kill of the child never reaches the recorded status.
+run_test_cronjobs() {
+  local with_anacron="$1"
+  local -a lines=(
+    "* * * * * root /usr/bin/cat /proc/self/attr/current > ${TEST_CRONJOB_OUT} 2>/dev/null"
+  )
+  if [[ "${with_anacron}" == "yes" ]]; then
+    lines+=("* * * * * root ${ANACRON_BINARY} -d -n -q -t ${ANACRON_PROBE_DIR}/anacrontab -S ${ANACRON_PROBE_DIR}/spool; echo \$? > ${ANACRON_PROBE_DIR}/rc")
   fi
-  cleanup_test_cronjob
-  local content="* * * * * root /usr/bin/cat /proc/self/attr/current > ${TEST_CRONJOB_OUT} 2>/dev/null"
-  if ! printf '%s\n' "${content}" >"${TEST_CRONJOB_PATH}" 2>/dev/null; then
-    report_fail "cronjob_spawn_domain" "could not write ${TEST_CRONJOB_PATH}"
-    return
-  fi
+  printf '%s\n' "${lines[@]}" >"${TEST_CRONJOB_PATH}" 2>/dev/null || return 1
   chmod 0644 "${TEST_CRONJOB_PATH}" 2>/dev/null || true
   chown root:root "${TEST_CRONJOB_PATH}" 2>/dev/null || true
 
   local -i waited=0
   while (( waited < CRONJOB_WAIT_SECONDS )); do
-    if [[ -s "${TEST_CRONJOB_OUT}" ]]; then
+    if [[ -s "${TEST_CRONJOB_OUT}" ]] \
+        && [[ "${with_anacron}" != "yes" || -s "${ANACRON_PROBE_DIR}/rc" ]]; then
       break
     fi
     sleep 5
     waited=$(( waited + 5 ))
   done
+  # Remove the cronjob before evaluating, so no second minute re-runs it.
+  rm -f "${TEST_CRONJOB_PATH}" 2>/dev/null || true
+}
 
+report_cronjob_spawn_domain() {
   if [[ ! -s "${TEST_CRONJOB_OUT}" ]]; then
     report_fail "cronjob_spawn_domain" \
       "no output within ${CRONJOB_WAIT_SECONDS}s; cronjob did not run"
-    cleanup_test_cronjob
     return
   fi
-
   local domain
   domain=$(awk -F: '{print $3}' "${TEST_CRONJOB_OUT}" 2>/dev/null || echo "?")
   if [[ "${domain}" == "${EXPECTED_CRONJOB_DOMAIN}" ]]; then
@@ -329,6 +367,60 @@ verify_cronjob_spawn_domain() {
   else
     report_fail "cronjob_spawn_domain" \
       "expected=${EXPECTED_CRONJOB_DOMAIN} actual=${domain} (CIL rule 2 not in effect)"
+  fi
+}
+
+# anacron reports a job killed by a signal and still exits 0, so the exit
+# status alone proves only that anacron itself survived. The job's own
+# output file is the proof that the job ran to completion.
+report_anacron_job_path() {
+  local rc stamp today
+  rc=$(cat "${ANACRON_PROBE_DIR}/rc" 2>/dev/null || true)
+  stamp=$(cat "${ANACRON_PROBE_DIR}/spool/${ANACRON_PROBE_JOB}" 2>/dev/null \
+            || true)
+  today=$(date +%Y%m%d)
+  if [[ -z "${rc}" ]]; then
+    report_fail "anacron_job_path" \
+      "no exit status within ${CRONJOB_WAIT_SECONDS}s; anacron did not run"
+  elif [[ "${rc}" != "0" ]]; then
+    report_fail "anacron_job_path" \
+      "anacron exit=${rc} (159 = SIGSYS: fchown missing from the filter)"
+  elif [[ "${stamp}" != "${today}" ]]; then
+    report_fail "anacron_job_path" \
+      "timestamp expected=${today} actual='${stamp}'"
+  elif [[ ! -e "${ANACRON_PROBE_DIR}/job.out" ]]; then
+    report_fail "anacron_job_path" \
+      "job did not complete (killed in its nice wrapper: setpriority missing)"
+  else
+    report_ok "anacron_job_path" "anacron and its nice-launched job completed"
+  fi
+}
+
+verify_cronjob_paths() {
+  if ! is_sysadm_t; then
+    report_skip "cronjob_spawn_domain" "needs sysadm_t (write under /etc/cron.d/)"
+    report_skip "anacron_job_path" "needs sysadm_t (write under /etc/cron.d/)"
+    return
+  fi
+  cleanup_test_cronjob
+  local with_anacron="no"
+  if anacron_installed; then
+    if prepare_anacron_probe; then
+      with_anacron="yes"
+    else
+      report_fail "anacron_job_path" "could not prepare ${ANACRON_PROBE_DIR}"
+    fi
+  fi
+  if ! run_test_cronjobs "${with_anacron}"; then
+    report_fail "cronjob_spawn_domain" "could not write ${TEST_CRONJOB_PATH}"
+    cleanup_test_cronjob
+    return
+  fi
+  report_cronjob_spawn_domain
+  if [[ "${with_anacron}" == "yes" ]]; then
+    report_anacron_job_path
+  elif ! anacron_installed; then
+    report_skip "anacron_job_path" "${ANACRON_PACKAGE} not installed"
   fi
   cleanup_test_cronjob
 }
@@ -372,6 +464,23 @@ verify_avc_clean() {
   fi
 }
 
+# Epoch of the newest hourly run-parts pass that crond logged since it last
+# entered the active state, or empty. The journal line is the physical proof
+# that the hourly chain ran inside the hardened unit; a wall-clock estimate
+# of "an xx:01 should have passed" proves nothing about the run itself.
+last_hourly_run_epoch() {
+  local since line
+  since=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value \
+            "${UNIT}" 2>/dev/null || true)
+  [[ "${since}" =~ ^@[0-9]+$ ]] || return 0
+  line=$(journalctl -u "${UNIT}" --since "${since}" -o short-unix \
+           --no-pager -g "${HOURLY_CMD_PATTERN}" 2>/dev/null | tail -n 1 \
+           || true)
+  if [[ "${line}" =~ ^([0-9]+)\. ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  fi
+}
+
 verify_seccomp_clean() {
   if ! is_sysadm_t; then
     report_skip "seccomp_clean" "needs sysadm_t"
@@ -381,12 +490,26 @@ verify_seccomp_clean() {
     report_fail "seccomp_clean" "ausearch not available"
     return
   fi
+  # A zero count is only meaningful once the hourly chain (run-parts, and
+  # anacron where installed) has run under the current filter. Without that
+  # run the assertion would report a clean result it never observed.
+  local last_run
+  last_run=$(last_hourly_run_epoch)
+  if [[ -z "${last_run}" ]]; then
+    report_fail "seccomp_window" \
+      "no hourly run-parts pass since ${UNIT} started; re-run after the next xx:01"
+  elif (( $(date +%s) - last_run < HOURLY_SETTLE_SECONDS )); then
+    report_fail "seccomp_window" \
+      "hourly pass less than ${HOURLY_SETTLE_SECONDS}s ago; re-run shortly"
+  else
+    report_ok "seccomp_window" "hourly pass at @${last_run} observed"
+  fi
   local hits
   hits=$(ausearch -m seccomp -ts boot 2>/dev/null \
-           | grep -cE '(comm="crond"|exe="/usr/sbin/crond"|exe="/usr/bin/crond")' \
+           | grep -cE "${CRON_SECCOMP_PATTERN}" \
            || true)
   if [[ "${hits}" == "0" ]]; then
-    report_ok "seccomp_clean" "0 hits"
+    report_ok "seccomp_clean" "0 hits (crond_t, system_cronjob_t)"
   else
     report_fail "seccomp_clean" "${hits} hits since boot"
   fi
@@ -500,7 +623,7 @@ main() {
   verify_system_call_filter
   verify_selinux_domain
   verify_fcontext
-  verify_cronjob_spawn_domain
+  verify_cronjob_paths
   verify_cil_module
   verify_avc_clean
   verify_seccomp_clean

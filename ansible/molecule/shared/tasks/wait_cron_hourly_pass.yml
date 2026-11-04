@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Wait until crond has logged an hourly run-parts pass since it last entered
+# the active state, and that pass is at least one minute old.
+#
+# topic_cron's verify.sh reports its SECCOMP-clean assertion as drift until
+# such a pass exists: every process crond spawns inherits the unit's syscall
+# filter, and the hourly chain (run-parts, and anacron where installed) is the
+# path a filter regression kills. A verify that runs minutes after the role
+# restarted crond has observed no hourly pass and must not report clean.
+# The wait is bounded at 70 minutes; a node that never logs the pass fails
+# here, before verify, with the reason in the task name.
+- name: "Wait for an hourly run-parts pass of crond (up to 70 min)"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    since=$(systemctl show --timestamp=unix -p ActiveEnterTimestamp --value crond.service)
+    line=$(journalctl -u crond.service --since "${since}" -o short-unix --no-pager \
+             -g 'CMD \(run-parts /etc/cron.hourly\)' 2>/dev/null | tail -n 1 || true)
+    [[ "${line}" =~ ^([0-9]+)\. ]] || exit 1
+    (( $(date +%s) - BASH_REMATCH[1] >= 60 ))
+  args:
+    executable: /bin/bash
+  become: true
+  become_flags: "-r sysadm_r -t sysadm_t"
+  register: cron_hourly_pass
+  changed_when: false
+  failed_when: false
+  until: cron_hourly_pass.rc == 0
+  retries: 70
+  delay: 60
+
+- name: "Fail when no hourly run-parts pass of crond was observed"
+  ansible.builtin.assert:
+    that:
+      - cron_hourly_pass.rc == 0
+    fail_msg: >-
+      crond logged no hourly run-parts pass within 70 minutes of waiting;
+      the SECCOMP-clean assertion of topic_cron cannot be evaluated.
+    success_msg: "hourly run-parts pass observed"

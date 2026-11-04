@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Handlers for topic_oo7_daemon.
+#
+# Notification channels:
+#   "topic_oo7_daemon dropin changed"     — a change to the drop-in
+#                                           directory or file, or detected
+#                                           context drift (layer 1).
+#   "topic_oo7_daemon exec label changed" — the local file-context entry
+#                                           was added or the executable
+#                                           label drifted (layer 2).
+#   "topic_oo7_daemon domain changed"     — any layer-2 change (module
+#                                           installed, entry added, label
+#                                           repaired); feeds the activation
+#                                           note.
+#
+# Order of execution (definition order):
+#   1. restorecon -F -v -R on the drop-in directory (the role creates the
+#      directory; -R relabels it together with the file, -F also resets
+#      the SELinux user field).
+#   2. restorecon -F -v on the executable (gkeyringd_exec_t from the local
+#      entry).
+#   3. A non-fatal daemon-reload of the operator's user manager. The
+#      system manager is not involved: the drop-in targets a user unit.
+#      When the user manager is not reachable (no session, or the call is
+#      refused), the drop-in applies at the next start of that manager.
+#   4. An activation note. The handler never restarts the daemon: a
+#      restart mid-session leaves the login collection locked until the
+#      next login. A running daemon keeps the domain it was started in;
+#      only a fresh login starts it in the dedicated domain.
+
+- name: "topic_oo7_daemon | restorecon drop-in directory"
+  ansible.builtin.command:
+    argv:
+      - restorecon
+      - "-F"
+      - "-v"
+      - "-R"
+      - "{{ topic_oo7_daemon_dropin_dir }}"
+  become: true
+  become_flags: "-r sysadm_r -t sysadm_t"
+  changed_when: true
+  listen: "topic_oo7_daemon dropin changed"
+
+- name: "topic_oo7_daemon | restorecon executable"
+  ansible.builtin.command:
+    argv:
+      - restorecon
+      - "-F"
+      - "-v"
+      - "{{ topic_oo7_daemon_binary_path }}"
+  become: true
+  become_flags: "-r sysadm_r -t sysadm_t"
+  changed_when: true
+  listen: "topic_oo7_daemon exec label changed"
+
+- name: "topic_oo7_daemon | daemon-reload of the operator's user manager (non-fatal)"
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - "--user"
+      - "--machine={{ topic_oo7_daemon_operator_user }}@"
+      - daemon-reload
+  register: topic_oo7_daemon_user_reload
+  changed_when: topic_oo7_daemon_user_reload.rc == 0
+  failed_when: false
+  become: true
+  become_flags: "-r sysadm_r -t sysadm_t"
+  listen: "topic_oo7_daemon dropin changed"
+
+- name: "topic_oo7_daemon | activation note"
+  ansible.builtin.debug:
+    msg: |
+      oo7-daemon artefacts changed. User-manager daemon-reload for
+      {{ topic_oo7_daemon_operator_user }}: rc={{ topic_oo7_daemon_user_reload.rc | default('n/a') }}.
+      The drop-in applies at the latest at the next start of each user
+      manager (next login after all sessions of that user ended), or now
+      after `systemctl --user daemon-reload` in the operator's session.
+      Activation of both layers needs one fresh login of the operator (all
+      sessions ended, or a reboot): it starts the daemon in
+      {{ topic_oo7_daemon_target_domain }}, unlocks the login collection
+      through pam_oo7, and replaces a stale oo7-pam.sock. A restart of the
+      daemon mid-session leaves the collection locked.
+  listen:
+    - "topic_oo7_daemon dropin changed"
+    - "topic_oo7_daemon domain changed"

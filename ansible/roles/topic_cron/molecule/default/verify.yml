@@ -18,6 +18,11 @@
       ansible.builtin.debug:
         var: verify_staff.stdout_lines
 
+    # The SECCOMP-clean assertion needs an hourly run-parts pass under the
+    # hardened unit; converge restarted crond minutes ago.
+    - name: Wait for an hourly run-parts pass of crond
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../../../../molecule/shared/tasks/wait_cron_hourly_pass.yml"
+
     - name: verify.sh in the sysadm_t context (role switch)
       ansible.builtin.script: ../../files/verify.sh
       become: true

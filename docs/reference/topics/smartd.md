@@ -51,9 +51,9 @@ The hardening profile splits across three drop-in INI files under `/etc/systemd/
 
 Alongside the four shipping artefacts the role maintains one piece of non-file state: the local `file_contexts` mapping for the executable, described above. It ships no content of its own and is therefore not an artefact in the table, but it is asserted by verify in the same way.
 
-The split is granular by intent. Removing `99-nnp.conf` alone does not by itself prevent transition denials at next boot if the CIL module remains loaded, but the CIL module is harmless on its own; the documented Stage-1 rollback removes both atomically. The other two drop-ins carry the lower-risk and the higher-risk sandbox layers respectively, and rolling them back is sequenced in the rollback paragraph at the end of the article.
+The split is granular by intent. Removing `99-nnp.conf` alone is safe: without `no_new_privs` the kernel does not evaluate `nnp_transition`, and a CIL module left loaded only allows a transition that is no longer checked; the documented Stage-1 rollback removes both atomically. The other two drop-ins carry the lower-risk and the higher-risk sandbox layers respectively, and rolling them back is sequenced in the rollback paragraph at the end of the article.
 
-The deploy ordering invariant is that the CIL module must be loaded **before** `99-nnp.conf` is dropped in. The role's `tasks/main.yml` enforces the order with a `meta: flush_handlers` between the CIL install and the drop-in push. A deploy that pushes `99-nnp.conf` before the CIL module is loaded leaves a window where a service restart (manual, package-triggered, or system reboot) hits the kernel-level NNP-transition constraint.
+The deploy ordering invariant is that the CIL module must be loaded **before** `99-nnp.conf` is dropped in. The role's `tasks/main.yml` enforces the order with a `meta: flush_handlers` between the CIL install and the drop-in push. A deploy that pushes `99-nnp.conf` before the CIL module is loaded leaves a window where a service restart (manual, package-triggered, or system reboot) hits the NNP-transition check and runs the daemon in `init_t` instead of `fsdaemon_t`.
 
 ### `99-hardening.conf`
 
@@ -106,7 +106,7 @@ sudo -r sysadm_r -t sysadm_t sesearch -A -s init_t -t fsdaemon_t \
   -c process2 -p nnp_transition
 ```
 
-Expected output on a stock host: empty. The empty return is the unambiguous signal that an NNP drop-in cannot be deployed safely without an SELinux extension. This topic ships the extension as a topic-owned CIL module described in the next subsection. The class mechanism — why the kernel's NNP-transition check denies an `execve(2)` under `no_new_privs` when no allow rule covers the source-target pair, and why stock policy's per-domain coverage is incomplete — is documented in [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md).
+Expected output on a stock host: empty. The empty return is the unambiguous signal that an NNP drop-in cannot be deployed safely without an SELinux extension. This topic ships the extension as a topic-owned CIL module described in the next subsection. The class mechanism — why the kernel's NNP-transition check keeps the daemon in `init_t` under `no_new_privs` when no allow rule covers the source-target pair, and why stock policy's per-domain coverage is incomplete — is documented in [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md).
 
 ### `nnp_smartd.cil`
 
@@ -227,5 +227,5 @@ The rollback posture is three-stage. **Stage 1**: remove `99-nnp.conf` and unloa
 
 ## Related patterns
 
-- [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md) — Why stock targeted policy on Fedora 44 does not ship the `init_t → fsdaemon_t : process2 nnp_transition` allow rule, and why deploying `NoNewPrivileges=yes` without the topic-owned CIL module would deny the `execve(2)` of `/usr/bin/smartd` at next boot under `no_new_privs`.
+- [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md) — Why stock targeted policy on Fedora 44 does not ship the `init_t → fsdaemon_t : process2 nnp_transition` allow rule, and why deploying `NoNewPrivileges=yes` without the topic-owned CIL module would run `/usr/bin/smartd` in `init_t` instead of `fsdaemon_t`.
 - [Storage SMART and CAP_SYS_RAWIO](../../explanation/storage-smart-rawio.md) — Why `CapabilityBoundingSet=` includes `CAP_SYS_RAWIO` alongside `CAP_SYS_ADMIN`: the kernel `SG_IO` ATA-pass-through path checks `capable(CAP_SYS_RAWIO)`, and a bounding set without it silently disables SATA-SMART polling while leaving the daemon's primary process active.

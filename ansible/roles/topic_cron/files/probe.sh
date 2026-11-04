@@ -27,6 +27,12 @@ readonly SYSCONFIG_PATH="/etc/sysconfig/crond"
 readonly -a CORE_PACKAGES=(
   "cronie"
 )
+# Providers of the daily-jobs capability cronie requires. Which one is
+# installed decides whether anacron runs under the unit's inherited filter.
+readonly -a DAILYJOBS_PACKAGES=(
+  "cronie-anacron"
+  "cronie-noanacron"
+)
 readonly -a TRACKED_DIRECTIVES=(
   NoNewPrivileges
   MemoryDenyWriteExecute
@@ -86,6 +92,13 @@ probe_packages() {
       printf 'core      %s: installed (%s)\n' "${pkg}" "$(rpm -q "${pkg}")"
     else
       printf 'core      %s: missing\n' "${pkg}"
+    fi
+  done
+  for pkg in "${DAILYJOBS_PACKAGES[@]}"; do
+    if rpm -q "${pkg}" >/dev/null 2>&1; then
+      printf 'dailyjobs %s: installed (%s)\n' "${pkg}" "$(rpm -q "${pkg}")"
+    else
+      printf 'dailyjobs %s: absent\n' "${pkg}"
     fi
   done
 }

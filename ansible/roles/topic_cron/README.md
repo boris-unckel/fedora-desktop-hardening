@@ -56,7 +56,7 @@ The drop-in bodies and the CIL body are not exposed as tunables. Operators who n
 - `preflight` — preflight checks only.
 - `probe` — read-only probe.
 - `apply` — drop-in deployment, CIL install, and live-state read.
-- `verify` — Soll/Ist verification including the cronjob-spawn domain assertion.
+- `verify` — Soll/Ist verification including the cronjob-spawn domain assertion; the hourly-pass window is deferred (`--defer-hourly-window`), so run `verify.sh` without the option after the next hourly pass.
 
 ## Idempotence notes
 

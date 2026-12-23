@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Session verify: log the session account in through pam_oo7, start the daemon
+# in that login's user manager, and run the full verify.sh, without
+# --defer-collection, in both SELinux contexts.
+#
+# The account has no user manager before the PAM login, so its manager and the
+# daemon start fresh in the applied end state. Lingering, enabled after the
+# login, only keeps that manager alive once pamtester exits.
+- name: Log in through pam_oo7
+  hosts: all
+  become: true
+  become_flags: "-r sysadm_r -t sysadm_t"
+  gather_facts: false
+  vars:
+    session_user: oo7test
+    login_unit: oo7-session-login.service
+  tasks:
+    - name: Look up the uid of the session account
+      ansible.builtin.command: "id -u {{ session_user }}"
+      register: session_uid
+      changed_when: false
+
+    - name: Check that the account has no user manager yet
+      ansible.builtin.command: "systemctl is-active user@{{ session_uid.stdout }}.service"
+      register: manager_before
+      changed_when: false
+      failed_when: manager_before.stdout == "active"
+
+    - name: Run the PAM login and keep the user manager
+      ansible.builtin.shell: |
+        set -euo pipefail
+        umask 077
+        password="$(head -c 18 /dev/urandom | base64)"
+        printf '%s:%s\n' '{{ session_user }}' "${password}" | chpasswd
+        cat > /run/systemd/system/{{ login_unit }} <<EOF
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/oo7-session-login -v oo7-session-test {{ session_user }} authenticate acct_mgmt open_session
+        StandardInput=data
+        StandardInputText=${password}
+        EOF
+        systemctl daemon-reload
+        systemctl start {{ login_unit }}
+        loginctl enable-linger {{ session_user }}
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Read the login's own journal
+      ansible.builtin.command: "journalctl -b -u {{ login_unit }} -t oo7-session-login -t oo7-daemon-login --no-pager"
+      register: login_journal
+      changed_when: false
+
+    - name: Report the login
+      ansible.builtin.debug:
+        var: login_journal.stdout_lines
+
+- name: Verify in the login session
+  hosts: all
+  gather_facts: false
+  vars:
+    ansible_user: oo7test
+    ansible_become: false
+  tasks:
+    # The package ships no D-Bus activation file. In a desktop session
+    # gnome-session-services.target wants the unit; this node has no desktop.
+    - name: Start the daemon, as the desktop session target does
+      ansible.builtin.command: systemctl --user start oo7-daemon.service
+      changed_when: true
+
+    - name: verify.sh in the login session (staff_t), nothing deferred
+      ansible.builtin.script: ../../files/verify.sh
+      changed_when: false
+      failed_when: false
+      register: verify_session
+
+    - name: Report the session pass
+      ansible.builtin.debug:
+        var: verify_session.stdout_lines
+
+- name: Verify in the administrative context
+  hosts: all
+  become: true
+  become_flags: "-r sysadm_r -t sysadm_t"
+  gather_facts: false
+  tasks:
+    - name: verify.sh in the sysadm_t context (role switch)
+      ansible.builtin.script: ../../files/verify.sh
+      changed_when: false
+      failed_when: false
+      register: verify_sysadm
+
+    - name: Report the sysadm_t pass
+      ansible.builtin.debug:
+        var: verify_sysadm.stdout_lines
+
+    - name: Both contexts must exit 0 and the login checks must have run
+      ansible.builtin.assert:
+        that:
+          - verify_session.rc == 0
+          - verify_sysadm.rc == 0
+          - verify_session.stdout is search('OK +daemon_domain ')
+          - verify_session.stdout is search('OK +pam_socket ')
+          - verify_session.stdout is search('OK +login_collection_unlocked ')
+          - verify_sysadm.stdout is search('OK +avc_clean_since_start ')
+        success_msg: "login checks ran and are clean in staff_t and sysadm_t"
+        fail_msg: >-
+          session tier drift: staff_t rc={{ verify_session.rc }},
+          sysadm_t rc={{ verify_sysadm.rc }}

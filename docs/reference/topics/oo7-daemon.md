@@ -227,7 +227,7 @@ Exit codes: `0` clean (with `SKIP` accepted for gated checks), `1` drift (includ
 | Four kept directives | session | `yes` |
 | Unit runtime | session | `active`; `MainPID` present under `/proc/<pid>` |
 | Daemon domain | session | `staff_gkeyringd_t`; `staff_t` is drift (the silent NNP fallback, or no fresh login since deploy) |
-| Own user namespace | session | `/proc/<pid>/ns/user` differs from the caller's |
+| Own user namespace | session | `/proc/<pid>/uid_map` differs from the caller's (the `ns/user` link is not readable from `staff_t` under stock policy) |
 | `NoNewPrivs` / `Seccomp` / `CapEff` | session | `1` / `2` / all zero |
 | `oo7-pam.sock` | session | `$XDG_RUNTIME_DIR/oo7-pam.sock` exists and carries `gkeyringd_tmp_t`; `user_tmp_t` means a fresh login is pending |
 | Login collection | session | `Locked` is `false` via `busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked` |
@@ -269,7 +269,7 @@ OK   NoNewPrivileges                    yes (kept)
 OK   MemoryDenyWriteExecute             yes (kept)
 OK   unit_active                        active, MainPID <pid> present in /proc
 OK   daemon_domain                      staff_u:staff_r:staff_gkeyringd_t:s0-s0:c0.c1023
-OK   own_user_namespace                 user:[<inode>] != user:[<inode>]
+OK   own_user_namespace                 uid_map '<uid> <uid> 1' != '0 0 4294967295'
 OK   NoNewPrivs                         1
 OK   Seccomp                            2 (filter mode)
 OK   CapEff                             0000000000000000

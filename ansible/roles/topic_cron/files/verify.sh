@@ -16,7 +16,10 @@
 # every process that inherits the filter, by SELinux subject domain, and
 # requires an hourly run-parts pass since the daemon started.
 #
-# Usage: bash verify.sh
+# Usage: bash verify.sh [--defer-hourly-window]
+#   --defer-hourly-window  report a missing hourly pass as SKIP. The role uses
+#                          it right after it restarted the daemon, when no
+#                          pass can exist yet. SECCOMP records still count.
 #
 # Exit codes:
 #   0  state matches expectation (SKIP accepted for sysadm_t-gated checks)
@@ -90,6 +93,7 @@ readonly -a CONTEXT_PATHS=(
 )
 
 declare -i fail_state=0
+defer_hourly_window="no"
 
 require_tool() {
   local tool="$1"
@@ -495,7 +499,12 @@ verify_seccomp_clean() {
   # run the assertion would report a clean result it never observed.
   local last_run
   last_run=$(last_hourly_run_epoch)
-  if [[ -z "${last_run}" ]]; then
+  if [[ "${defer_hourly_window}" == "yes" ]] \
+    && { [[ -z "${last_run}" ]] \
+      || (( $(date +%s) - last_run < HOURLY_SETTLE_SECONDS )); }; then
+    report_skip "seccomp_window" \
+      "deferred (--defer-hourly-window); re-run after the next xx:01"
+  elif [[ -z "${last_run}" ]]; then
     report_fail "seccomp_window" \
       "no hourly run-parts pass since ${UNIT} started; re-run after the next xx:01"
   elif (( $(date +%s) - last_run < HOURLY_SETTLE_SECONDS )); then
@@ -580,7 +589,22 @@ verify_selinux_context() {
   fi
 }
 
+parse_args() {
+  while (( $# > 0 )); do
+    case "$1" in
+      --defer-hourly-window) defer_hourly_window="yes" ;;
+      *)
+        printf 'verify: unknown argument: %s\n' "$1" >&2
+        printf 'usage: bash verify.sh [--defer-hourly-window]\n' >&2
+        exit 2
+        ;;
+    esac
+    shift
+  done
+}
+
 main() {
+  parse_args "$@"
   require_tool awk
   require_tool grep
   require_tool id

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Session scenario for topic_oo7_daemon. It runs the checks the component
+# scenario defers: the daemon domain, the pam_oo7 socket and the unlocked
+# login collection. All three need a login that hands the password to
+# pam_oo7, so a second staff_u account logs in through a PAM stack modelled
+# on the display manager's, driven by pamtester in the display manager's
+# domain (xdm_t). No display server is involved.
+prerun: false
+dependency:
+  name: galaxy
+driver:
+  name: default
+platforms:
+  - name: managed-oo7-session
+    server_type: cpx21
+    image: fedora-45
+    location: ash
+provisioner:
+  name: ansible
+  env:
+    ANSIBLE_ROLES_PATH: "${MOLECULE_PROJECT_DIRECTORY}/.."
+    ANSIBLE_SKIP_TAGS: reboot-prompt
+  playbooks:
+    create: ../../../../molecule/shared/create.yml
+    destroy: ../../../../molecule/shared/destroy.yml
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+  config_options:
+    defaults:
+      interpreter_python: auto_silent
+      host_key_checking: false
+verifier:
+  name: ansible
+scenario:
+  name: session
+  test_sequence:
+    - dependency
+    - destroy
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy

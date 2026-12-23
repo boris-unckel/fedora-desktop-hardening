@@ -179,8 +179,10 @@
     - topic_cron
     - apply
 
+# The role restarted crond moments ago, so no hourly pass can exist yet. The
+# operator's own verify.sh run, without the option, asserts that window.
 - name: "topic_cron | verify (Soll/Ist)"
-  ansible.builtin.script: "files/verify.sh"
+  ansible.builtin.script: "files/verify.sh --defer-hourly-window"
   changed_when: false
   register: verify_result
   failed_when: verify_result.rc != 0

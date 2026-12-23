@@ -88,7 +88,7 @@ probe_journald_show() {
     printf '(systemctl not available)\n'
     return
   fi
-  systemctl show systemd-journald \
+  systemctl --no-pager show systemd-journald \
     --property=Storage,RuntimeMaxUse,SystemMaxUse,SystemKeepFree,Seal \
     2>/dev/null \
     || printf '(systemctl show failed)\n'

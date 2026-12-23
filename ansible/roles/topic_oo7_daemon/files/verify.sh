@@ -355,6 +355,13 @@ verify_daemon_domain() {
   fi
 }
 
+# First uid_map line of a process, whitespace collapsed; empty if unreadable.
+uid_map_of() {
+  local inside outside count
+  read -r inside outside count 2>/dev/null <"/proc/$1/uid_map" || return 0
+  printf '%s %s %s\n' "${inside}" "${outside}" "${count}"
+}
+
 verify_runtime() {
   local caller_type="$1" state pid ctx status v
   state="$(show_prop ActiveState)"
@@ -370,14 +377,17 @@ verify_runtime() {
   ctx="$(tr -d '\0' <"/proc/${pid}/attr/current" 2>/dev/null || true)"
   verify_daemon_domain "${caller_type}" "${ctx}"
 
-  local own_ns caller_ns
-  own_ns="$(readlink "/proc/${pid}/ns/user" 2>/dev/null || true)"
-  caller_ns="$(readlink /proc/self/ns/user 2>/dev/null || true)"
-  if [[ -n "${own_ns}" && "${own_ns}" != "${caller_ns}" ]]; then
-    report_ok "own_user_namespace" "${own_ns} != ${caller_ns}"
+  # The uid map identifies the namespace here. Reading the ns/user link needs
+  # ptrace access into the namespace, which stock policy denies staff_t.
+  local own_map caller_map
+  own_map="$(uid_map_of "${pid}")"
+  caller_map="$(uid_map_of self)"
+  if [[ -n "${own_map}" && "${own_map}" != "${caller_map}" ]]; then
+    report_ok "own_user_namespace" \
+      "uid_map '${own_map}' != '${caller_map}'"
   else
     report_fail "own_user_namespace" \
-      "daemon=${own_ns:-unreadable} caller=${caller_ns}"
+      "uid_map daemon='${own_map:-unreadable}' caller='${caller_map}'"
   fi
 
   status="$(cat "/proc/${pid}/status" 2>/dev/null || true)"

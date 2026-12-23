@@ -165,9 +165,9 @@ probe_session() {
   if [[ "${pid}" =~ ^[1-9][0-9]*$ && -d "/proc/${pid}" ]]; then
     printf 'context=%s\n' \
       "$(tr -d '\0' <"/proc/${pid}/attr/current" 2>/dev/null || true)"
-    printf 'ns/user=%s (caller %s)\n' \
-      "$(readlink "/proc/${pid}/ns/user" 2>/dev/null || true)" \
-      "$(readlink /proc/self/ns/user 2>/dev/null || true)"
+    printf 'uid_map=%s (caller %s)\n' \
+      "$(tr -s ' ' <"/proc/${pid}/uid_map" 2>/dev/null || true)" \
+      "$(tr -s ' ' </proc/self/uid_map 2>/dev/null || true)"
     grep -E '^(NoNewPrivs|Seccomp|CapEff):' "/proc/${pid}/status" \
       2>/dev/null || true
   fi

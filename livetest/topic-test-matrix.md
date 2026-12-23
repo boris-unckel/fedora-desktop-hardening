@@ -70,11 +70,12 @@ machine (Full plus Full-presence). Five need the session substrate, and four nee
 hardware. The four Foundation layers are all Full and are a prerequisite for every
 scenario.
 
-As of the 2026-08 full run all nineteen pass, and twenty-two of them run in the cumulative
-system tier — `topic_staff_wayland_memfd` is component-tested but held out of the system
-tier because it needs a Wayland session. A row missing from this table is not a neutral
-omission: `topic_flatpak_kfd_device` was absent here from its creation until that run, so
-it was never assigned a tier and never entered the cumulative converge.
+As of the Fedora 45 full run all twenty-three component scenarios pass, and twenty-one of
+the topics run in the cumulative system tier. `topic_oo7_daemon` is outside it because its
+daemon belongs to a user session, and `topic_staff_wayland_memfd` because it needs a
+Wayland session. A row missing from this table is not a neutral omission:
+`topic_flatpak_kfd_device` was absent here from its creation until the 2026-08 run, so it
+was never assigned a tier and never entered the cumulative converge.
 
 ## Foundation layers
 
@@ -192,7 +193,8 @@ protected paths:
 - For `topic_oo7_daemon`, it logs in through `pam_oo7` on a Fedora 45 node so the daemon
   starts in `staff_gkeyringd_t`, `oo7-pam.sock` carries `gkeyringd_tmp_t`, and the
   login collection is unlocked; the domain, socket, and collection checks then have a
-  real session to read. The component scenario already covers deploy, idempotence,
+  real session to read. This part is built: it is the role's `session` scenario
+  (`run_suite.sh oo7_daemon:session`). The component scenario already covers deploy, idempotence,
   the drop-in file and context checks, the executable label and CIL module checks, the
   effective directives, the remaining runtime checks, and the canary from the
   connection user's manager, with `verify.sh --defer-collection`. The canary's

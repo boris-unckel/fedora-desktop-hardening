@@ -4,7 +4,7 @@
 # wrong, when the cups vendor unit is missing, when the cups package is
 # not installed, or when matchpathcon for the daemon binary returns
 # cupsd_exec_t from neither /usr/sbin/cupsd nor /usr/bin/cupsd. The
-# stock-policy nnp_transition pre-test for the main domain, the three
+# stock-policy nnp_transition pre-test for the main domain, the four
 # helper-subdomain pre-tests, the F44 stock-unit near-empty directive
 # recon, and the pre-deploy printer baseline are captured as non-fatal
 # reports.

@@ -54,6 +54,12 @@
       ansible.builtin.debug:
         msg: "is-system-running = {{ post_boot_state.stdout | trim }}"
 
+    # topic_cron's SECCOMP-clean assertion needs an hourly run-parts pass
+    # since crond started at boot; the reboot reset that window.
+    - name: Wait for an hourly run-parts pass of crond
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../shared/tasks/wait_cron_hourly_pass.yml"
+      when: "'topic_cron' in system_tier_topics"
+
     - name: Run each foundation and topic verify.sh in the staff_t context
       ansible.builtin.script: "{{ playbook_dir }}/../../roles/{{ item }}/files/verify.sh"
       become: false

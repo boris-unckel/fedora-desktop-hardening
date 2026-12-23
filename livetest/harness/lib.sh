@@ -34,7 +34,7 @@ readonly NETWORK_ZONE="us-east"
 # --- Placement and sizing ----------------------------------------------------
 readonly LOCATION="ash"
 readonly SERVER_TYPE="cpx21"
-readonly OS_IMAGE="fedora-44"
+readonly OS_IMAGE="fedora-45"
 
 # --- Identities and paths ----------------------------------------------------
 readonly IDENTITY_LOCAL="${HOME}/.ssh/livetest_harness"

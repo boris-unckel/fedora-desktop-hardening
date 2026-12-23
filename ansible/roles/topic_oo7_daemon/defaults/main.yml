@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Tunables for topic_oo7_daemon. Override in group_vars or playbook.
+
+# Package that ships the Secret Service user unit (Fedora 45 or later).
+# Absent package: preflight emits an informational note and the role is
+# a no-op (Fedora 44 hosts).
+topic_oo7_daemon_package: "oo7-daemon"
+
+# Layer 1: vendor user unit and the system-wide user-unit drop-in this
+# role owns.
+topic_oo7_daemon_unit: "oo7-daemon.service"
+topic_oo7_daemon_vendor_unit_path: "/usr/lib/systemd/user/oo7-daemon.service"
+topic_oo7_daemon_dropin_dir: "/etc/systemd/user/oo7-daemon.service.d"
+topic_oo7_daemon_dropin_name: "50-confined-user-no-mountns.conf"
+
+# Exact vendor sandbox lines the drop-in is written against. A missing
+# line means the upstream sandbox changed: preflight fails fast and the
+# topic needs re-assessment before the role is applied again.
+topic_oo7_daemon_expected_vendor_lines:
+  - "NoNewPrivileges=true"
+  - "PrivateUsers=yes"
+  - "ProtectSystem=full"
+  - "PrivateTmp=yes"
+  - "PrivateDevices=yes"
+  - "PrivateNetwork=yes"
+  - "ProtectKernelTunables=yes"
+  - "ProtectKernelModules=yes"
+  - "ProtectControlGroups=yes"
+  - "MemoryDenyWriteExecute=yes"
+  - "ProtectClock=yes"
+
+# The vendor line that makes the nnp_transition rule necessary. When it
+# is gone, preflight reports that the rule is no longer needed.
+topic_oo7_daemon_vendor_nnp_line: "NoNewPrivileges=true"
+
+# Layer 2: dedicated SELinux domain. The executable gets a local
+# file-context entry (regular files only); the stock automatic transition
+# from the login domain then moves the daemon into the target domain.
+topic_oo7_daemon_binary_path: "/usr/libexec/oo7-daemon"
+topic_oo7_daemon_exec_setype: "gkeyringd_exec_t"
+topic_oo7_daemon_fcontext_ftype: "f"
+topic_oo7_daemon_login_domain: "staff_t"
+topic_oo7_daemon_target_domain: "staff_gkeyringd_t"
+
+# CIL module identity. The priority-400 path is provisioned by
+# foundation_selinux_cil_bootstrap.
+topic_oo7_daemon_cil_module_name: "oo7_gkeyringd_nnp"
+topic_oo7_daemon_cil_priority: 400
+topic_oo7_daemon_cil_source_path: "/root/oo7_gkeyringd_nnp.cil"
+
+# Login whose user manager the handler asks for a daemon-reload, and the
+# SELinux user that exercises the gaps. An operator not mapped to staff_u
+# gets an informational note; the artefacts are still applied (harmless).
+topic_oo7_daemon_operator_user: "{{ foundation_sudo_roles_user | default(ansible_user) }}"
+topic_oo7_daemon_expected_seuser_substring: "staff_u"

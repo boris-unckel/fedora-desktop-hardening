@@ -34,12 +34,18 @@ topic_cups_expected_mdwe: "yes"
 topic_cups_expected_restrict_namespaces: "yes"
 
 # Helper subdomains the CIL module covers under the inter-domain
-# nnp_transition class. The role deploys all four allow rules
+# nnp_transition class. The role deploys all five allow rules
 # unconditionally; the preflight pre-test report is informational.
+#
+# cups_brf_t differs from the other three in when it bites: cups-deviced
+# enumerates every backend under /usr/lib/cups/backend at daemon start-up, so
+# that transition is attempted on every boot rather than only when a print
+# path is exercised.
 topic_cups_helper_subdomains:
   - cupsd_lpd_t
   - cupsd_config_t
   - cups_pdf_t
+  - cups_brf_t
 
 # Print smoketest tunable: IPP listen-port substring matched against
 # `ss -ltn 'sport = 631'` output.

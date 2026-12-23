@@ -62,19 +62,20 @@ part of that class with whole-host impact. See
 |---|---|---|
 | Full | 14 | headless component scenario passes with real effectiveness |
 | Full (presence) | 4 | headless component scenario passes; effectiveness deferred to session tier |
-| Session | 4 | needs the headless session substrate |
+| Session | 5 | needs the headless session substrate |
 | HW-gap | 4 | needs hardware a virtual machine lacks |
 
-Eighteen of twenty-six topics are meaningfully verifiable on a stock headless virtual
-machine (Full plus Full-presence). Four need the session substrate, and four need real
+Eighteen of twenty-seven topics are meaningfully verifiable on a stock headless virtual
+machine (Full plus Full-presence). Five need the session substrate, and four need real
 hardware. The four Foundation layers are all Full and are a prerequisite for every
 scenario.
 
-As of the 2026-08 full run all nineteen pass, and twenty-two of them run in the cumulative
-system tier — `topic_staff_wayland_memfd` is component-tested but held out of the system
-tier because it needs a Wayland session. A row missing from this table is not a neutral
-omission: `topic_flatpak_kfd_device` was absent here from its creation until that run, so
-it was never assigned a tier and never entered the cumulative converge.
+As of the Fedora 45 full run all twenty-three component scenarios pass, and twenty-one of
+the topics run in the cumulative system tier. `topic_oo7_daemon` is outside it because its
+daemon belongs to a user session, and `topic_staff_wayland_memfd` because it needs a
+Wayland session. A row missing from this table is not a neutral omission:
+`topic_flatpak_kfd_device` was absent here from its creation until the 2026-08 run, so it
+was never assigned a tier and never entered the cumulative converge.
 
 ## Foundation layers
 
@@ -103,7 +104,7 @@ regression-selection rule, because every topic depends on the Foundation.
 | `topic_network_manager` | network daemon, namespace + NNP | `NetworkManager_t`; NNP; address families; `nnp_network_manager.cil`; nmcli connectivity | P1 |
 | `topic_avahi_daemon` | mDNS daemon, namespace + NNP | `avahi_t`; NNP and MDWE; full Protect* set; mDNS resolve round-trip | P2 |
 | `topic_chronyd` | time daemon, namespace + NNP | `chronyd_t`; NNP; chronyc tracking; port-123 bind absence (negative) | P2 |
-| `topic_cron` | cron daemon + job domain | `crond_t`; NNP; cron job spawns into `system_cronjob_t` (inter-domain) | P2 |
+| `topic_cron` | cron daemon + job domain | `crond_t`; NNP; cron job spawns into `system_cronjob_t` (inter-domain); anacron job path under the inherited filter; SECCOMP-clean after an observed hourly pass (verify waits up to 70 min) | P2 |
 | `topic_rngd` | entropy daemon, privilege drop | `rngd_t`; NNP; syscall filter; entropy available; journal uid-drop; seccomp-clean | P2 |
 | `topic_tuned` | tuning daemon, namespace | `tuned_t`; Protect* set; tuned-adm active; fcontext canonical or premerge | P2 |
 | `topic_udisks2` | disk daemon, namespace + caps | `devicekit_disk_t`; NNP; PrivateMounts=no; `cap_sys_rawio`; syscall filter | P2 |
@@ -132,6 +133,7 @@ vacuously green.
 | `topic_keepassxc` | KeePassXC sub-domain isolation | three CIL modules; custom types and type-transitions; database-label sweep; `runtime_domain` needs the app | P3 |
 | `topic_mozilla_firefox` | Firefox flatpak confinement | rpm absent; flatpak ref and overrides; `runtime_domain` and portal need the session | P3 |
 | `topic_mozilla_thunderbird` | Thunderbird flatpak confinement | rpm absent; flatpak ref and overrides; `runtime_domain` and portal need the session | P3 |
+| `topic_oo7_daemon` | Secret Service user unit under `staff_u` (Fedora 45 node), two layers | user-unit drop-in content, mode, context; seven mount-namespace directives `no`, four kept `yes`; executable labelled `gkeyringd_exec_t`, `oo7_gkeyringd_nnp` rule loaded, `staff_gkeyringd_t` not permissive; daemon in `staff_gkeyringd_t` with own user namespace, NNP, seccomp, empty `CapEff`; `oo7-pam.sock` `gkeyringd_tmp_t` and login collection unlocked after a `pam_oo7` login; sandboxed canary unit still fails | P3 |
 
 ### Hardware-gap
 
@@ -174,7 +176,7 @@ scope. The PrivateMounts override relates to
 
 ## Session-dependent topics and presence-only effectiveness
 
-The four Session topics and the three Full-presence topics are the work of the phased
+The five Session topics and the three Full-presence topics are the work of the phased
 session-effectiveness tier described in [the test concept](test-concept.md). The tier
 brings up a headless session substrate as the `staff_u` user and exercises the
 protected paths:
@@ -188,6 +190,16 @@ protected paths:
   [helper-spawn inheritance](../docs/explanation/app-subdomain-helper-spawn-inheritance.md).
 - For `topic_flatpak_portal_cache`, it establishes the user session so
   `systemctl --user`, the portal service, and the FUSE document mount are addressable.
+- For `topic_oo7_daemon`, it logs in through `pam_oo7` on a Fedora 45 node so the daemon
+  starts in `staff_gkeyringd_t`, `oo7-pam.sock` carries `gkeyringd_tmp_t`, and the
+  login collection is unlocked; the domain, socket, and collection checks then have a
+  real session to read. This part is built: it is the role's `session` scenario
+  (`run_suite.sh oo7_daemon:session`). The component scenario already covers deploy, idempotence,
+  the drop-in file and context checks, the executable label and CIL module checks, the
+  effective directives, the remaining runtime checks, and the canary from the
+  connection user's manager, with `verify.sh --defer-collection`. The canary's
+  expected denials are described in
+  [the topic Reference](../docs/reference/topics/oo7-daemon.md).
 
 ## Product-risk ranks
 

@@ -20,7 +20,7 @@ driver:
 platforms:
   - name: managed-system
     server_type: cpx21
-    image: fedora-44
+    image: fedora-45
     location: ash
 provisioner:
   name: ansible

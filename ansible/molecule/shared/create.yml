@@ -19,7 +19,9 @@
     identity_file: /root/.ssh/livetest_harness
     managed_user: fedora
     private_base: "10.10.1."
-    private_offset: 10
+    # Scenarios that run side by side each need their own address. The suite
+    # driver exports one offset per scenario; a lone scenario uses the default.
+    private_offset: "{{ lookup('env', 'LIVETEST_PRIVATE_OFFSET') | default('10', true) | int }}"
     # Boot from the enforcing base snapshot when the suite driver exports its id;
     # fall back to the catalogue image otherwise. A node booted from the base is
     # already enforcing, so the prepare-time setenforce becomes a no-op (no
@@ -50,7 +52,7 @@
       hetzner.hcloud.hcloud_server:
         name: "{{ item.name }}"
         server_type: "{{ item.server_type | default('cpx21') }}"
-        image: "{{ base_image if base_image else (item.image | default('fedora-44')) }}"
+        image: "{{ base_image if base_image else (item.image | default('fedora-45')) }}"
         location: "{{ item.location | default('ash') }}"
         ssh_keys:
           - "{{ ssh_key_name }}"
@@ -68,7 +70,7 @@
       hetzner.hcloud.hcloud_server_network:
         server: "{{ item.name }}"
         network: "{{ network_name }}"
-        ip: "{{ private_base }}{{ private_offset + idx }}"
+        ip: "{{ private_base }}{{ (private_offset | int) + idx }}"
         state: present
       loop: "{{ molecule_yml.platforms }}"
       loop_control:
@@ -79,7 +81,7 @@
         instance_conf: >-
           {{ instance_conf | default([]) + [{
             'instance': item.name,
-            'address': private_base ~ (private_offset + idx),
+            'address': private_base ~ ((private_offset | int) + idx),
             'user': managed_user,
             'port': 22,
             'identity_file': identity_file

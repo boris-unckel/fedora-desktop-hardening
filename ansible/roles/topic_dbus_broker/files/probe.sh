@@ -172,7 +172,8 @@ probe_busctl_list() {
     printf 'busctl: not available\n'
     return
   fi
-  busctl --system list 2>&1 || true
+  # A terminal on stdout would open a pager and block the probe.
+  busctl --no-pager --system list 2>&1 || true
 }
 
 probe_dbus_send_roundtrip() {

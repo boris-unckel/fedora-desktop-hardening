@@ -3,9 +3,9 @@
 
 ## Purpose
 
-Topic role that hardens the `crond.service` deferred-job-execution daemon shipped by the `cronie` package on a Fedora 44 or later host. The role deploys four shipping artefacts: three drop-in files under `/etc/systemd/system/crond.service.d/` (a Phase-A namespace-default baseline, an isolated `NoNewPrivileges=yes` layer, and a process-internal kernel-restriction drop-in that carries the cronjob-user-switch privilege-drop carve-out — one positive `SystemCallFilter=` line for the `set{groups,gid,uid,resgid,resuid,regid,reuid}` family plus a three-cap `CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_READ_SEARCH`) and one topic-owned SELinux CIL module under `/usr/local/share/selinux/` that grants the two `process2 nnp_transition` rules the NNP layer depends on (rule 1: `init_t → crond_t`, boot-failure class; rule 2: `crond_t → system_cronjob_t`, confinement-leak class).
+Topic role that hardens the `crond.service` deferred-job-execution daemon shipped by the `cronie` package on a Fedora 44 or later host. The role deploys four shipping artefacts: three drop-in files under `/etc/systemd/system/crond.service.d/` (a Phase-A namespace-default baseline, an isolated `NoNewPrivileges=yes` layer, and a process-internal kernel-restriction drop-in with two positive `SystemCallFilter=` carve-outs — the `set{groups,gid,uid,resgid,resuid,regid,reuid}` family for the cronjob-user-switch privilege drop and `fchown setpriority` for the anacron path every descendant inherits — plus a three-cap `CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_READ_SEARCH`) and one topic-owned SELinux CIL module under `/usr/local/share/selinux/` that grants the two `process2 nnp_transition` rules the NNP layer depends on (rule 1: `init_t → crond_t`, boot-time class; rule 2: `crond_t → system_cronjob_t`, confinement-leak class).
 
-The role does **not** modify `/etc/crontab`, the operator-policy directories under `/etc/cron.{d,hourly,daily,weekly,monthly}/`, the access-control files `/etc/cron.allow` / `/etc/cron.deny`, the per-user crontab spool content under `/var/spool/cron/<user>/`, the `EnvironmentFile=/etc/sysconfig/crond` content, or the `/etc/anacrontab` file. Cronjob policy is operator-policy outside this role. The full topic end-state, the verify discipline (including the cronjob-spawn domain assertion via a one-minute test cronjob), and the three-stage rollback posture are documented in `docs/reference/topics/cron.md`.
+The role does **not** modify `/etc/crontab`, the operator-policy directories under `/etc/cron.{d,hourly,daily,weekly,monthly}/`, the access-control files `/etc/cron.allow` / `/etc/cron.deny`, the per-user crontab spool content under `/var/spool/cron/<user>/`, the `EnvironmentFile=/etc/sysconfig/crond` content, or the `/etc/anacrontab` file. Cronjob policy is operator-policy outside this role. The full topic end-state, the verify discipline (including the cronjob-spawn domain and anacron job-path assertions via a one-minute test cronjob, and the SECCOMP-clean assertion gated on an observed hourly pass), and the three-stage rollback posture are documented in `docs/reference/topics/cron.md`.
 
 ## Variables
 
@@ -39,7 +39,7 @@ The role does **not** modify `/etc/crontab`, the operator-policy directories und
 | `topic_cron_expected_restrict_address_families` | `AF_UNIX AF_INET AF_INET6 AF_NETLINK` | Expected `RestrictAddressFamilies=` source-order four-element multiset. |
 | `topic_cron_expected_cap_bounding_set_sorted` | `cap_dac_read_search cap_setgid cap_setuid` | Expected `CapabilityBoundingSet=` lowercase, alphabetically sorted. |
 | `topic_cron_expected_scf_length_min` | `200` | Conservative lower bound on resolved `SystemCallFilter=` length. |
-| `topic_cron_expected_scf_anchor_tokens` | `[@system-service, ~@privileged, setresuid, setgroups]` | Substring anchors asserted in resolved `SystemCallFilter=`. |
+| `topic_cron_expected_scf_anchor_tokens` | `[@system-service, ~@privileged, setresuid, setgroups, fchown, setpriority]` | Anchors asserted in `SystemCallFilter=`: the two class tokens in the merged unit, the four syscalls as whole tokens in the resolved list. |
 
 The drop-in bodies and the CIL body are not exposed as tunables. Operators who need to deviate from the shipped profile fork the role.
 
@@ -56,7 +56,7 @@ The drop-in bodies and the CIL body are not exposed as tunables. Operators who n
 - `preflight` — preflight checks only.
 - `probe` — read-only probe.
 - `apply` — drop-in deployment, CIL install, and live-state read.
-- `verify` — Soll/Ist verification including the cronjob-spawn domain assertion.
+- `verify` — Soll/Ist verification including the cronjob-spawn domain assertion; the hourly-pass window is deferred (`--defer-hourly-window`), so run `verify.sh` without the option after the next hourly pass.
 
 ## Idempotence notes
 

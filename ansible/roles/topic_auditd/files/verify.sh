@@ -240,8 +240,19 @@ verify_avc_clean() {
   # the auditd_log_t directory. That is the admin tool's incidental, normally
   # dontaudit-suppressed access (auditctl still functions) -- not a denial of
   # the hardened auditd daemon. Real denials are printed, never just counted.
-  local matches count
-  matches=$(ausearch -m AVC -ts boot 2>/dev/null \
+  #
+  # ausearch exits 1 both when no record matches and on a real error; only the
+  # "<no matches>" message tells them apart. A boot without any AVC is clean.
+  local records matches count
+  if ! records=$(ausearch -m AVC -ts boot 2>&1); then
+    if [[ "${records}" == *"<no matches>"* ]]; then
+      report_ok "avc_clean" "0 denials (no AVC record since boot)"
+    else
+      report_fail "avc_clean" "ausearch failed: ${records}"
+    fi
+    return
+  fi
+  matches=$(printf '%s\n' "${records}" \
             | awk '/^type=AVC/ && /auditd_t|auditd_exec_t|auditd_log_t|auditd_etc_t|nnp_transition/ && !/scontext=[^ ]*:auditctl_t:/')
   count=$(printf '%s' "${matches}" | grep -c . || true)
   if [[ "${count}" == "0" ]]; then

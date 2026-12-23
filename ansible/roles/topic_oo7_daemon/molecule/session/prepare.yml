@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Session prepare: the component prepare (substrate, foundation tier, the
+# Secret Service package), then the login fixture: pamtester, the PAM module,
+# a second staff_u account with a throwaway password, and a PAM service
+# modelled on the display manager's password stack.
+#
+# The display manager itself is not installed. pamtester stands in for it: a
+# private copy carries xdm_exec_t, so the stock init_t transition starts it in
+# xdm_t, the domain a graphical login hands the password over from.
+- name: Prepare the substrate, the foundation tier and the package
+  ansible.builtin.import_playbook: ../default/prepare.yml
+
+- name: Set up the login fixture
+  hosts: all
+  become: true
+  become_flags: "-r sysadm_r -t sysadm_t"
+  gather_facts: false
+  vars:
+    session_user: oo7test
+  tasks:
+    - name: Install the PAM module and the PAM test driver
+      ansible.builtin.dnf:
+        name:
+          - pam_oo7
+          - pamtester
+        state: present
+
+    - name: Create the session account
+      ansible.builtin.user:
+        name: "{{ session_user }}"
+        shell: /bin/bash
+
+    - name: Map the session account to staff_u
+      ansible.builtin.command: >-
+        semanage login -a -s staff_u -r s0-s0:c0.c1023 {{ session_user }}
+      changed_when: true
+
+    - name: Relabel the session account's home for its SELinux user
+      ansible.builtin.command: "restorecon -R -F /home/{{ session_user }}"
+      changed_when: true
+
+    - name: Let the harness key log in to the session account
+      ansible.builtin.shell: |
+        set -euo pipefail
+        home=/home/{{ session_user }}
+        install -d -m 0700 -o {{ session_user }} -g {{ session_user }} "${home}/.ssh"
+        install -m 0600 -o {{ session_user }} -g {{ session_user }} \
+          /home/{{ ansible_user }}/.ssh/authorized_keys "${home}/.ssh/authorized_keys"
+        restorecon -R -F "${home}/.ssh"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Install the PAM service of the test login
+      ansible.builtin.copy:
+        dest: /etc/pam.d/oo7-session-test
+        content: |
+          auth        substack      password-auth
+          auth        optional      pam_oo7.so
+          auth        include       postlogin
+          account     required      pam_nologin.so
+          account     include       password-auth
+          password    include       password-auth
+          session     required      pam_selinux.so close
+          session     required      pam_loginuid.so
+          session     required      pam_selinux.so open
+          session     optional      pam_keyinit.so force revoke
+          session     required      pam_namespace.so
+          session     include       password-auth
+          session     optional      pam_oo7.so auto_start
+          session     include       postlogin
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Place the test driver under the display manager's label
+      ansible.builtin.shell: |
+        set -euo pipefail
+        install -m 0755 /usr/bin/pamtester /usr/local/sbin/oo7-session-login
+        chcon -t xdm_exec_t /usr/local/sbin/oo7-session-login
+      args:
+        executable: /bin/bash
+      changed_when: true

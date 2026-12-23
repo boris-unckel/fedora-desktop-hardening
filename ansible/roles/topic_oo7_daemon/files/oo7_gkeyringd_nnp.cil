@@ -1,0 +1,16 @@
+;; SPDX-License-Identifier: AGPL-3.0-or-later
+;; oo7_gkeyringd_nnp.cil — one rule, priority 400, shipped by the
+;; topic_oo7_daemon hardening role.
+;;
+;; Need: the Secret Service daemon /usr/libexec/oo7-daemon carries the
+;; executable type gkeyringd_exec_t through a local file-context entry.
+;; Stock policy already provides the automatic transition
+;; staff_t -> staff_gkeyringd_t on that type (type_transition, process
+;; transition, file entrypoint). The vendor user unit sets
+;; NoNewPrivileges=true, and stock policy carries no process2
+;; nnp_transition (and no typebounds) for this pair. Without this rule
+;; the kernel keeps the daemon in staff_t instead of the dedicated domain.
+;;
+;; Scope: the rule grants staff_t no access to any object. It only permits
+;; entering the narrower domain staff_gkeyringd_t while no_new_privs is set.
+(allow staff_t staff_gkeyringd_t (process2 (nnp_transition)))

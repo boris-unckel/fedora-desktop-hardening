@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Component prepare: establish the substrate and the foundation tier, then
+# make sure the Secret Service package is present. The shared play installs
+# SELinux tooling, flips the node to enforcing, maps the connection user to
+# staff_u, and applies the four foundation roles in order. A headless cloud
+# image does not necessarily ship the desktop Secret Service package, so it
+# is installed here when missing; without it the role is a no-op.
+- name: Prepare the substrate and foundation tier
+  ansible.builtin.import_playbook: ../../../../molecule/shared/foundation_prepare.yml
+
+- name: Install the Secret Service package under test
+  hosts: all
+  become: true
+  become_flags: "-r sysadm_r -t sysadm_t"
+  gather_facts: false
+  tasks:
+    - name: Probe whether oo7-daemon is already present
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - "-q"
+          - oo7-daemon
+      register: oo7_presence
+      changed_when: false
+      failed_when: false
+
+    - name: Install oo7-daemon when missing from the base
+      ansible.builtin.dnf:
+        name: oo7-daemon
+        state: present
+      when: oo7_presence.rc != 0

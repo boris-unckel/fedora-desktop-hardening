@@ -110,7 +110,7 @@ probe_unit_state() {
 
 probe_quitwait_state() {
   printf -- '--- plymouth-quit-wait state (boot-completion anchor) ---\n'
-  systemctl show "${QUITWAIT_UNIT}" \
+  systemctl --no-pager show "${QUITWAIT_UNIT}" \
     -p ActiveState,SubState,Result --value 2>/dev/null \
     || printf '(plymouth-quit-wait state read failed)\n'
 }

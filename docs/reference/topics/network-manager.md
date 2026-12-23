@@ -39,9 +39,9 @@ The hardening profile splits across two drop-in INI files under `/etc/systemd/sy
 | `99-nnp.conf` | `NoNewPrivileges=yes` only. |
 | `nnp_network_manager.cil` | Topic-owned SELinux module that grants `init_t → NetworkManager_t : process2 nnp_transition`. |
 
-The split is granular by intent. Removing `99-nnp.conf` alone does not by itself prevent transition denials at next boot if the CIL module remains loaded, but the CIL module is harmless on its own; the documented Stage-1 rollback removes both atomically. Stage 2 reverts the namespace-default baseline as well.
+The split is granular by intent. Removing `99-nnp.conf` alone is safe: without `no_new_privs` the kernel does not evaluate `nnp_transition`, and a CIL module left loaded only allows a transition that is no longer checked; the documented Stage-1 rollback removes both atomically. Stage 2 reverts the namespace-default baseline as well.
 
-The deploy ordering invariant is that the CIL module must be loaded **before** `99-nnp.conf` is dropped in. The role's `tasks/main.yml` enforces the order with a `meta: flush_handlers` between the CIL install and the drop-in push. A deploy that pushes `99-nnp.conf` before the CIL module is loaded leaves a window where a service restart — manual, package-triggered, or system reboot — hits the kernel-level NNP-transition constraint.
+The deploy ordering invariant is that the CIL module must be loaded **before** `99-nnp.conf` is dropped in. The role's `tasks/main.yml` enforces the order with a `meta: flush_handlers` between the CIL install and the drop-in push. A deploy that pushes `99-nnp.conf` before the CIL module is loaded leaves a window where a service restart — manual, package-triggered, or system reboot — hits the NNP-transition check and runs the daemon in `init_t` instead of `NetworkManager_t`.
 
 ### `99-hardening.conf`
 
@@ -108,7 +108,7 @@ sudo -r sysadm_r -t sysadm_t sesearch -A -s init_t -t NetworkManager_t \
   -c process2 -p nnp_transition
 ```
 
-Expected output on a stock host: empty. The empty return is the unambiguous signal that an NNP drop-in cannot be deployed safely without an SELinux extension. This topic ships the extension as a topic-owned CIL module described in the next subsection. The class mechanism — why the kernel's NNP-transition check denies an `execve(2)` under `no_new_privs` when no allow rule covers the source-target pair, and why stock policy's per-domain coverage is incomplete — is documented in [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md).
+Expected output on a stock host: empty. The empty return is the unambiguous signal that an NNP drop-in cannot be deployed safely without an SELinux extension. This topic ships the extension as a topic-owned CIL module described in the next subsection. The class mechanism — why the kernel's NNP-transition check keeps the daemon in `init_t` under `no_new_privs` when no allow rule covers the source-target pair, and why stock policy's per-domain coverage is incomplete — is documented in [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md).
 
 The deploy ordering invariant is that the CIL module must be loaded before this drop-in is installed; the role enforces the ordering with `meta: flush_handlers` between the CIL install handler and the drop-in push.
 
@@ -207,4 +207,4 @@ The rollback posture is two-stage. **Stage 1**: remove `99-nnp.conf` and unload 
 ## Related patterns
 
 - [ReadWritePaths runtime race](../../explanation/readwritepaths-runtime-race.md) — Why a `ReadWritePaths=` entry on a self-managed runtime path fails the bind-mount step at boot, why the trap is invisible to `systemd-analyze verify` and to `systemctl restart`, and why the `-`-prefix on the affected entry is the minimally invasive fix.
-- [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md) — Why stock targeted policy on Fedora 44 does not ship the `init_t → NetworkManager_t : process2 nnp_transition` allow rule, and why deploying `NoNewPrivileges=yes` without the topic-owned CIL module would deny the `execve(2)` of `/usr/sbin/NetworkManager` at next boot under `no_new_privs`.
+- [NNP and SELinux transition trap](../../explanation/nnp-selinux-transition-trap.md) — Why stock targeted policy on Fedora 44 does not ship the `init_t → NetworkManager_t : process2 nnp_transition` allow rule, and why deploying `NoNewPrivileges=yes` without the topic-owned CIL module would run `/usr/sbin/NetworkManager` in `init_t` instead of `NetworkManager_t`.

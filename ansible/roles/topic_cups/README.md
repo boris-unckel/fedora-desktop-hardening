@@ -3,7 +3,7 @@
 
 ## Purpose
 
-Topic role that hardens the print scheduler `cups.service` on a Fedora 44 or later host. The role deploys three shipping artefacts: two drop-in files under `/etc/systemd/system/cups.service.d/` (a topic-owned hardening drop-in that adds seven directives the F44 stock vendor unit does not ship — `ProtectClock=`, `ProtectKernelLogs=`, `ProtectKernelModules=`, `ProtectControlGroups=`, `SystemCallArchitectures=native`, `MemoryDenyWriteExecute=`, `RestrictNamespaces=` — and an isolated `NoNewPrivileges=yes` layer) and one topic-owned SELinux CIL module under `/usr/local/share/selinux/` that grants four `process2 nnp_transition` rules: the boot-time `init_t → cupsd_t` rule and three inter-domain helper-spawn rules covering `cupsd_t → cupsd_lpd_t`, `cupsd_t → cupsd_config_t`, and `cupsd_t → cups_pdf_t`.
+Topic role that hardens the print scheduler `cups.service` on a Fedora 44 or later host. The role deploys three shipping artefacts: two drop-in files under `/etc/systemd/system/cups.service.d/` (a topic-owned hardening drop-in that adds seven directives the F44 stock vendor unit does not ship — `ProtectClock=`, `ProtectKernelLogs=`, `ProtectKernelModules=`, `ProtectControlGroups=`, `SystemCallArchitectures=native`, `MemoryDenyWriteExecute=`, `RestrictNamespaces=` — and an isolated `NoNewPrivileges=yes` layer) and one topic-owned SELinux CIL module under `/usr/local/share/selinux/` that grants five `process2 nnp_transition` rules: the boot-time `init_t → cupsd_t` rule and four inter-domain helper-spawn rules covering `cupsd_t → cupsd_lpd_t`, `cupsd_t → cupsd_config_t`, `cupsd_t → cups_pdf_t`, and `cupsd_t → cups_brf_t`.
 
 The role does **not** layer a topic-side `User=` or `Group=` directive (cupsd's privilege model is daemon-internal and upstream-controlled), does **not** add `ProtectSystem=`, `ProtectHome=`, `PrivateTmp=`, `PrivateDevices=`, `RestrictAddressFamilies=`, `RestrictRealtime=`, `RestrictSUIDSGID=`, `LockPersonality=`, `SystemCallFilter=`, `CapabilityBoundingSet=`, `UMask=`, `ProtectKernelTunables=`, `ProtectHostname=`, `ProtectProc=`, `ProcSubset=`, or `ReadWritePaths=`, does **not** modify `/etc/cups/cupsd.conf` (operator-policy outside this role; the daemon's listen and access configuration is upstream-controlled), and does **not** modify `/etc/cups/cups-files.conf`, `/etc/cups/printers.conf`, or `/etc/cups/classes.conf`. The full topic end-state, the verify discipline, the three drift-class print smoketests, and the two-stage rollback posture are documented in `docs/reference/topics/cups.md`.
 
@@ -27,7 +27,7 @@ A restart of `cups.service` interrupts in-flight print jobs and printer-discover
 | `topic_cups_expected_syscall_architectures` | `native` | Expected `SystemCallArchitectures=`. |
 | `topic_cups_expected_mdwe` | `yes` | Expected `MemoryDenyWriteExecute=`. |
 | `topic_cups_expected_restrict_namespaces` | `yes` | Expected `RestrictNamespaces=`. |
-| `topic_cups_helper_subdomains` | `[cupsd_lpd_t, cupsd_config_t, cups_pdf_t]` | Helper subdomains the CIL module covers under the inter-domain `nnp_transition` class. |
+| `topic_cups_helper_subdomains` | `[cupsd_lpd_t, cupsd_config_t, cups_pdf_t, cups_brf_t]` | Helper subdomains the CIL module covers under the inter-domain `nnp_transition` class. |
 | `topic_cups_expected_listen_substrings` | `[127.0.0.1:631, [::1]:631]` | Substrings either of which must appear in `ss -ltn 'sport = 631'` output. |
 
 The drop-in bodies and the CIL body are not exposed as tunables. Operators who need to deviate from the shipped profile fork the role.
@@ -35,7 +35,7 @@ The drop-in bodies and the CIL body are not exposed as tunables. Operators who n
 ## Dependencies
 
 - `foundation_umask` (Layer 0) — the role writes drop-ins under `/etc/` and the CIL source under `/usr/local/share/selinux/`. Each `ansible.builtin.copy` task sets `mode: '0644'` explicitly so the file is world-readable regardless of the operator's UMASK.
-- `foundation_sudo_roles` (Layer 1) — the preflight `sesearch` queries (main domain plus three helper subdomains), the CIL install, the `restorecon` handler, the AVC-clean read, the live SELinux-domain read, and the four positive-rule presence checks in `verify.sh` all transit through `sudo -r sysadm_r -t sysadm_t`.
+- `foundation_sudo_roles` (Layer 1) — the preflight `sesearch` queries (main domain plus four helper subdomains), the CIL install, the `restorecon` handler, the AVC-clean read, the live SELinux-domain read, and the five positive-rule presence checks in `verify.sh` all transit through `sudo -r sysadm_r -t sysadm_t`.
 - `foundation_selinux_cil_bootstrap` (Layer 2) — **hard dependency**. The role ships a topic-owned CIL module and uses the priority-400 publish path provisioned by Layer 2.
 - `foundation_audit_logging_baseline` (Layer 3) — the AVC-clean assertion in the role's modify stage and in `verify.sh` consumes the audit pipeline that Layer 3 provisions.
 

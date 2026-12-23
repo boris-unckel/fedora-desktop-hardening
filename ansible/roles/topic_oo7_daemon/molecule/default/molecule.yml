@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+---
+# Component scenario for topic_oo7_daemon. Uses the built-in delegated driver
+# with the shared create/destroy playbooks that provision real Hetzner Cloud
+# VMs; containers cannot exercise SELinux-enforcing or a staff_u user manager.
+# The topic applies from Fedora 45 on, so the node runs a Fedora 45 image.
+# The component scenario covers deploy, idempotence, the drop-in file and
+# context checks, the executable label and CIL module checks, the effective
+# directives, the remaining runtime checks and the canary from the
+# connection user's manager. The daemon-domain, pam_oo7-socket and
+# login-collection checks need a login through pam_oo7 and are deferred to
+# the session tier.
+prerun: false
+dependency:
+  name: galaxy
+driver:
+  name: default
+platforms:
+  - name: managed-oo7-daemon
+    server_type: cpx21
+    image: fedora-45
+    location: ash
+provisioner:
+  name: ansible
+  env:
+    ANSIBLE_ROLES_PATH: "${MOLECULE_PROJECT_DIRECTORY}/.."
+    ANSIBLE_SKIP_TAGS: reboot-prompt
+  playbooks:
+    create: ../../../../molecule/shared/create.yml
+    destroy: ../../../../molecule/shared/destroy.yml
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+  config_options:
+    defaults:
+      interpreter_python: auto_silent
+      host_key_checking: false
+verifier:
+  name: ansible
+scenario:
+  name: default
+  test_sequence:
+    - dependency
+    - destroy
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy

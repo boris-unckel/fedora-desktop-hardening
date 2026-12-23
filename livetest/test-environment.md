@@ -131,7 +131,7 @@ injects the harness SSH key, attaches the private network, and applies the firew
       hetzner.hcloud.hcloud_server:
         name: "{{ item.name }}"
         server_type: cx22
-        image: fedora-44          # catalogue image, or a custom snapshot
+        image: fedora-45          # catalogue image, or a custom snapshot
         location: nbg1
         ssh_keys:
           - "{{ harness_ssh_key_name }}"
